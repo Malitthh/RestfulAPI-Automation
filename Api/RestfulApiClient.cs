@@ -1,93 +1,46 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using Xunit.Abstractions;
+using RestfulApi.Automation.Models;
 
-namespace RestfulAPI.Automation;
+namespace RestfulApi.Automation.Api;
 
-public sealed class RestfulApiClient
+/// <summary>A response with its body already read. As&lt;T&gt;() fails loudly when the body is not what was expected.</summary>
+public sealed record ApiResponse(HttpStatusCode Status, string Body)
 {
-    private static readonly JsonSerializerOptions JsonOptions =
-    new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    public T As<T>() => JsonSerializer.Deserialize<T>(Body, JsonSerializerOptions.Web)
+        ?? throw new JsonException($"Expected {typeof(T).Name} but the body was: {Body}");
+}
 
-    private readonly HttpClient _http;
-    private readonly ITestOutputHelper _output;
+/// <summary>One method per endpoint of the objects resource.</summary>
+public sealed class RestfulApiClient(HttpClient http)
+{
+    public Task<ApiResponse> GetAllAsync() => SendAsync(HttpMethod.Get, "objects");
 
-    public RestfulApiClient(HttpClient http, ITestOutputHelper output)
+    public Task<ApiResponse> GetByIdsAsync(params string[] ids) =>
+        SendAsync(HttpMethod.Get, "objects?" + string.Join("&", ids.Select(id => $"id={id}")));
+
+    public Task<ApiResponse> GetAsync(string id) => SendAsync(HttpMethod.Get, $"objects/{id}");
+
+    public Task<ApiResponse> CreateAsync(ObjectRequest body) =>
+        SendAsync(HttpMethod.Post, "objects", JsonContent.Create(body));
+
+    public Task<ApiResponse> CreateRawAsync(string body) =>
+        SendAsync(HttpMethod.Post, "objects", new StringContent(body, Encoding.UTF8, "application/json"));
+
+    public Task<ApiResponse> ReplaceAsync(string id, ObjectRequest body) =>
+        SendAsync(HttpMethod.Put, $"objects/{id}", JsonContent.Create(body));
+
+    public Task<ApiResponse> ChangeAsync(string id, object changes) =>
+        SendAsync(HttpMethod.Patch, $"objects/{id}", JsonContent.Create(changes));
+
+    public Task<ApiResponse> DeleteAsync(string id) => SendAsync(HttpMethod.Delete, $"objects/{id}");
+
+    private async Task<ApiResponse> SendAsync(HttpMethod method, string path, HttpContent? content = null)
     {
-        _http = http;
-        _http.BaseAddress ??= new Uri("https://api.restful-api.dev/");
-        _http.Timeout = TimeSpan.FromSeconds(30);
-        _output = output;
-    }
-
-    //Public methods expected by tests,
-    public async Task<(HttpStatusCode Status, List<ObjectResponse>? Body)> GetAllAsync()
-    {
-        var response = await _http.GetAsync("objects");
-        await LogResponse(response);
-        var body = await Deserialize<List<ObjectResponse>>(response);
-        return (response.StatusCode, body);
-    }
-
-    public async Task<(HttpStatusCode Status, ObjectResponse? Body)> CreateAsync(ObjectCreateRequest req)
-    {
-        var json = JsonSerializer.Serialize(req, JsonOptions);
-        var response = await _http.PostAsync("objects",
-        new StringContent(json, Encoding.UTF8, "application/json"));
-        await LogResponse(response);
-        var body = await Deserialize<ObjectResponse>(response);
-        return (response.StatusCode, body);
-    }
-
-    public async Task<(HttpStatusCode Status, ObjectResponse? Body)> GetByIdAsync(string id)
-    {
-        var response = await _http.GetAsync($"objects/{id}");
-        await LogResponse(response);
-        var body = await Deserialize<ObjectResponse>(response);
-        return (response.StatusCode, body);
-    }
-
-    public async Task<(HttpStatusCode Status, ObjectResponse? Body)> PutAsync(string id, ObjectCreateRequest req)
-    {
-        var json = JsonSerializer.Serialize(req, JsonOptions);
-        var response = await _http.PutAsync($"objects/{id}",
-        new StringContent(json, Encoding.UTF8, "application/json"));
-        await LogResponse(response);
-        var body = await Deserialize<ObjectResponse>(response);
-        return (response.StatusCode, body);
-    }
-
-    public async Task<(HttpStatusCode Status, DeleteResponse? Body)> DeleteAsync(string id)
-    {
-        var response = await _http.DeleteAsync($"objects/{id}");
-        await LogResponse(response);
-        var body = await Deserialize<DeleteResponse>(response);
-        return (response.StatusCode, body);
-    }
-
-    //Logging & JSON helpers
-
-    private async Task LogResponse(HttpResponseMessage response)
-    {
-        var body = response.Content is null ? "" : await response.Content.ReadAsStringAsync();
-        if (!string.IsNullOrWhiteSpace(body))
-            _output.WriteLine(body);
-    }
-
-    private static async Task<T?> Deserialize<T>(HttpResponseMessage response)
-    {
-        if (response.Content is null) return default;
-        var text = await response.Content.ReadAsStringAsync();
-        if (string.IsNullOrWhiteSpace(text)) return default;
-
-        try
-        {
-            return JsonSerializer.Deserialize<T>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        }
-        catch
-        {
-            return default;
-        }
+        using var request = new HttpRequestMessage(method, path) { Content = content };
+        using var response = await http.SendAsync(request);
+        return new ApiResponse(response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 }
