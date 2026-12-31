@@ -13,10 +13,10 @@ namespace RestfulApi.Automation.Fixtures;
 public sealed class ApiFixture : IAsyncLifetime
 {
     private static readonly Uri LiveAddress = new("https://api.restful-api.dev/");
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     private readonly List<string> _created = [];
     private LocalApiServer? _server;
-    private HttpClient _http = null!;
 
     public RestfulApiClient Api { get; private set; } = null!;
 
@@ -37,8 +37,7 @@ public sealed class ApiFixture : IAsyncLifetime
                 throw new InvalidOperationException($"API_TARGET is '{target}'. Use 'local' or 'live'.");
         }
 
-        _http = new HttpClient { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
-        Api = new RestfulApiClient(_http);
+        Api = new RestfulApiClient(address, Patience);
     }
 
     /// <summary>Loads a request from TestData and gives it a unique name.</summary>
@@ -53,7 +52,11 @@ public sealed class ApiFixture : IAsyncLifetime
     {
         var response = await Api.CreateAsync(request);
         Assert.True(response.Status == HttpStatusCode.OK, $"Create failed: {(int)response.Status} {response.Body}");
-        var created = response.As<ApiObject>();
+        return DeleteLater(response.As<ApiObject>());
+    }
+
+    public ApiObject DeleteLater(ApiObject created)
+    {
         _created.Add(created.Id);
         return created;
     }
@@ -65,7 +68,7 @@ public sealed class ApiFixture : IAsyncLifetime
     {
         foreach (var id in _created)
             await Api.DeleteAsync(id);
-        _http.Dispose();
+        Api.Dispose();
         if (_server is not null)
             await _server.DisposeAsync();
     }
