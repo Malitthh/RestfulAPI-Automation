@@ -1,0 +1,35 @@
+name: API tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which API to test
+        type: choice
+        options: [local, live]
+        default: local
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      API_TARGET: ${{ inputs.target || 'local' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet format RestfulApiDev.Tests.sln --verify-no-changes
+      - run: dotnet test --logger "console;verbosity=normal" --logger "html;LogFileName=report.html"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-report
+          path: TestResults/
